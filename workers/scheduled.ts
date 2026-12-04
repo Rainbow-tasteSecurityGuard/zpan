@@ -30,7 +30,6 @@ export interface ScheduledEnv {
 const TRAFFIC_SYNC_CRON = '*/10 * * * *'
 const STATS_ROLLUP_CRON = '10 * * * *'
 const QUOTA_RESET_CRON = '0 0 1 * *'
-const TRASH_PURGE_CRON = '0 4 * * *'
 type ScheduledTrigger = Pick<ScheduledEvent, 'cron'>
 
 function envAllowsIp(value: string | undefined): boolean {
@@ -41,6 +40,7 @@ export async function handleScheduled(event: ScheduledTrigger, env: ScheduledEnv
   const platform = createCloudflarePlatform(env)
   const deps = createDeps(platform)
   const cloudBaseUrl = env.ZPAN_CLOUD_URL ?? ZPAN_CLOUD_URL_DEFAULT
+  
   if (event.cron === TRAFFIC_SYNC_CRON) {
     await deps.quota.reconcileFreePlanBaselines()
     await Promise.all([
@@ -59,18 +59,15 @@ export async function handleScheduled(event: ScheduledTrigger, env: ScheduledEnv
       deps.webdavState.purgeExpiredLocks(),
       purgeExpiredResourceChanges(deps, now),
       reconcileImageDomains(deps),
+      // 👇 原本凌晨4点的回收站清理任务合并到这里，现在每小时执行一次
+      purgeExpiredTrash(deps, resolveTrashRetentionDays(env.ZPAN_TRASH_RETENTION_DAYS)),
+      purgeDeletedOrganizations(deps),
     ])
     return
   }
 
   if (event.cron === QUOTA_RESET_CRON) {
     await createQuotaRepo(platform.db).resetExpiredTrafficQuotas()
-    return
-  }
-
-  if (event.cron === TRASH_PURGE_CRON) {
-    await purgeExpiredTrash(deps, resolveTrashRetentionDays(env.ZPAN_TRASH_RETENTION_DAYS))
-    await purgeDeletedOrganizations(deps)
     return
   }
 
